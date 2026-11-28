@@ -1,0 +1,111 @@
+name: Maxx360 - motor e APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      acao:
+        description: "escanear = gera o relatorio do motor | apk = compila o app"
+        required: true
+        default: "escanear"
+        type: choice
+        options:
+          - escanear
+          - apk
+
+permissions:
+  contents: read
+
+jobs:
+  trabalho:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Baixar o projeto (zip anexado na ultima Release)
+        run: |
+          mkdir -p dl projeto
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern "*.zip" --dir dl
+          ls -la dl
+          for z in dl/*.zip; do unzip -q -o "$z" -d projeto; done
+
+      - name: Achar a raiz do projeto
+        run: |
+          SETTINGS=$(find projeto -name "settings.gradle.kts" -not -path "*/motor-xenia/*" | head -1)
+          if [ -z "$SETTINGS" ]; then
+            echo "Nao achei o settings.gradle.kts. O zip precisa conter a pasta do projeto Maxx360."
+            exit 1
+          fi
+          echo "ROOT=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+
+      - name: Escanear o motor
+        if: ${{ inputs.acao == 'escanear' }}
+        run: |
+          python3 "$ROOT/motor-xenia/ESCANEAR.py"
+          {
+            echo "## Relatorio do motor"
+            echo "Copie o texto abaixo e cole no chat."
+            echo '```'
+            cat "$ROOT/motor-xenia/RELATORIO-MOTOR.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar o relatorio
+        if: ${{ inputs.acao == 'escanear' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: relatorio-motor
+          path: ${{ env.ROOT }}/motor-xenia/RELATORIO-MOTOR.txt
+
+      - name: Preparar o Java
+        if: ${{ inputs.acao == 'apk' }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Preparar o Gradle
+        if: ${{ inputs.acao == 'apk' }}
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Compilar o app
+        if: ${{ inputs.acao == 'apk' }}
+        working-directory: ${{ env.ROOT }}
+        shell: bash
+        run: |
+          set -o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: Resumo da compilacao
+        if: ${{ always() && inputs.acao == 'apk' }}
+        run: |
+          {
+            echo "## Resultado da compilacao"
+            if ls "$ROOT"/app/build/outputs/apk/debug/*.apk > /dev/null 2>&1; then
+              echo "APK gerado. Baixe em Artifacts, no fim desta pagina (arquivo Maxx360-APK)."
+            else
+              echo "Falhou. Copie o texto abaixo e cole no chat:"
+              echo '```'
+              grep -E "^e: |error:|FAILED|What went wrong|Execution failed|Could not" -A4 "$GITHUB_WORKSPACE/build.log" | head -120 || true
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar o APK
+        if: ${{ always() && inputs.acao == 'apk' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Maxx360-APK
+          path: ${{ env.ROOT }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
+
+      - name: Guardar o log completo
+        if: ${{ always() && inputs.acao == 'apk' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: log-da-compilacao
+          path: build.log
+          if-no-files-found: ignore
