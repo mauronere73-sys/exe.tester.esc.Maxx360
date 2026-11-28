@@ -11,7 +11,7 @@ on:
         options:
           - escanear
           - apk
-
+#triger
 permissions:
   contents: read
 
